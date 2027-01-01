@@ -15,7 +15,9 @@ from results import compare, confirmed_rows
 
 PLUGIN = "barman-cloud.cloudnative-pg.io"
 WRITES_EVERY = 0.2  # seconds
-WRITE_SECONDS = 240
+# Not a multiple of 30: otherwise the disaster always comes just after an upload, and
+# the loss looks smaller than it usually is.
+WRITE_SECONDS = 255
 UPLOAD_MARGIN = 15  # seconds allowed for the last segment to reach the store
 
 
