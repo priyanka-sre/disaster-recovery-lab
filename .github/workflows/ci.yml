@@ -1,0 +1,44 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install "pytest>=8"
+      - run: python -m pytest -q
+  experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        args:
+          - cluster-loss --archive-timeout 5min
+          - cluster-loss --archive-timeout 30s
+          - bad-delete --archive-timeout 30s
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with: {install_only: true}
+      - run: python3 experiments.py ${{ matrix.args }}
+      - if: failure()
+        run: |
+          docker logs backup-store --tail 20 || true
+          for name in $(kind get clusters); do
+            kubectl config use-context "kind-$name"
+            kubectl get pods -A
+            kubectl describe clusters.postgresql.cnpg.io,backups.postgresql.cnpg.io | tail -60
+            kubectl logs -n cnpg-system deployment/cnpg-controller-manager --tail 15
+            for pod in $(kubectl get pods -o name); do
+              kubectl logs "$pod" --all-containers --tail 25 || true
+            done
+          done
