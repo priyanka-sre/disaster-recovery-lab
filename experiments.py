@@ -16,6 +16,7 @@ from results import compare, confirmed_rows
 PLUGIN = "barman-cloud.cloudnative-pg.io"
 WRITES_EVERY = 0.2  # seconds
 WRITE_SECONDS = 240
+UPLOAD_MARGIN = 15  # seconds allowed for the last segment to reach the store
 
 
 def run(*command, text=None, timeout=900):
@@ -72,12 +73,16 @@ def create_database(cluster, name, archive_timeout, source=None, target_time=Non
 
 
 def prepare(archive_timeout):
-    """Start the primary cluster with one table and one full backup."""
+    """Start the primary cluster with one table and one full backup.
+
+    Return archive_timeout in seconds: the most data that a disaster should cost.
+    """
     run("./setup.sh", "primary")
     create_database("primary", "shop", archive_timeout)
     sql("primary", "shop", "CREATE TABLE orders (id bigserial PRIMARY KEY, "
                            "saved_at timestamptz NOT NULL DEFAULT clock_timestamp())")
-    shown = sql("primary", "shop", "SHOW archive_timeout")
+    limit = float(sql("primary", "shop", "SELECT extract(epoch FROM "
+                                         "current_setting('archive_timeout')::interval)"))
     backup = {"apiVersion": "postgresql.cnpg.io/v1", "kind": "Backup",
               "metadata": {"name": "full"},
               "spec": {"method": "plugin", "cluster": {"name": "shop"},
@@ -86,7 +91,8 @@ def prepare(archive_timeout):
     kubectl("primary", "apply", "-f", "-", text=json.dumps(backup))
     kubectl("primary", "wait", "backup/full", "--for=jsonpath={.status.phase}=completed",
             "--timeout=5m")
-    print(f"full backup done, archive_timeout={shown}", flush=True)
+    print(f"full backup done, archive_timeout={limit}s", flush=True)
+    return limit
 
 
 def start_writer(seconds):
@@ -125,7 +131,7 @@ def report(name, message):
 
 def cluster_loss(archive_timeout):
     """The whole cluster disappears while the application is writing."""
-    prepare(archive_timeout)
+    limit = prepare(archive_timeout)
     writer, log = start_writer(WRITE_SECONDS * 2)
     time.sleep(WRITE_SECONDS)
     killed_at = time.time()
@@ -148,7 +154,9 @@ def cluster_loss(archive_timeout):
     report(name, f"recovered in {total}s (new cluster and operators {platform}s, "
                  f"database {total - platform}s)")
     report(name, f"data loss: {result}")
-    return 1 if result["gap_in_middle"] or not ids else 0
+    # Losing the newest rows is expected. Losing more than the setting allows, or rows
+    # from the middle, means the backups are broken.
+    return 1 if result["gap_in_middle"] or result["lost_seconds"] > limit + UPLOAD_MARGIN else 0
 
 
 def bad_delete(archive_timeout):
