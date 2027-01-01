@@ -14,7 +14,15 @@ flowchart LR
 
 ## Results
 
-Being measured.
+From three GitHub Actions runs:
+
+| Disaster | `archive_timeout` | Confirmed rows lost | Data lost | Time to recover |
+|---|---|---|---|---|
+| Whole cluster lost | 5 minutes (default) | **all 1275** | the last 255s | 89 to 120s |
+| Whole cluster lost | 30 seconds | 90 of 1275 | the last 18s | 104 to 112s |
+| Half the rows deleted | 30 seconds | 0 of 300 | none | 47 to 52s |
+
+The rows lost are from the third run. In the first two, the cluster was killed exactly 240 seconds in, a multiple of 30, so it always came just after an upload and the 30-second setting appeared to lose only about 2 seconds. The kill now comes mid-cycle.
 
 ## The main finding
 
@@ -22,7 +30,7 @@ Being measured.
 
 PostgreSQL sends its change log to the backup store in segments of 16 MB. A quiet database takes a long time to fill one, so `archive_timeout` forces a partly filled segment out. The operator's default is 5 minutes. Until then, confirmed rows exist only on the database's own disk, and this disaster destroyed that disk.
 
-Setting `archive_timeout` to 30 seconds cut the loss to a few seconds in these runs. The setting is the real limit: the worst case is about 30 seconds, plus the time to upload. The cost is more, mostly empty, files in the store. To lose nothing, you need a second live copy in another place, not a better backup.
+Setting `archive_timeout` to 30 seconds cut the loss to 18 seconds. The setting is the real limit: the worst case is about 30 seconds, plus the time to upload. The cost is more, mostly empty, files in the store. To lose nothing, you need a second live copy in another place, not a better backup.
 
 ## The two disasters
 
